@@ -42,6 +42,7 @@ TTS_PROVIDER_LABELS = {
 _PIPER_MODEL_RE = re.compile(
     r"^(?P<locale>[a-z]{2}_[A-Z]{2})-(?P<voice>.+)-(?P<quality>x_low|low|medium|high)$"
 )
+ADDRESS_MODES = {"short": "Kort ersättning", "skip": "Hoppa över helt", "read": "Läs i sin helhet"}
 
 
 class SettingsWindow:
@@ -254,6 +255,9 @@ class SettingsWindow:
             ),
         )
         self._btn_listen_text_input.grid(row=2, column=2, **pad)
+        tk.Label(parent, text="Adresser och sökvägar:", anchor="w", width=lbl_w).grid(row=3, column=0, sticky="w", **pad)
+        self._address_mode_var = tk.StringVar()
+        ttk.Combobox(parent, textvariable=self._address_mode_var, state="readonly", values=list(ADDRESS_MODES.values()), width=36).grid(row=3, column=1, columnspan=2, sticky="ew", **pad)
         parent.columnconfigure(1, weight=1)
 
     def _position_window(self):
@@ -406,6 +410,8 @@ class SettingsWindow:
         self._hotkey_read_var.set(cfg.HOTKEY_READ_SELECTED)
         self._hotkey_shot_var.set(cfg.HOTKEY_SCREENSHOT_OCR)
         self._hotkey_text_input_var.set(cfg.HOTKEY_OPEN_TEXT_INPUT)
+        self._cost_url_var.set(cfg.AZURE_COST_URL)
+        self._address_mode_var.set(ADDRESS_MODES.get(cfg.ADDRESS_READING_MODE, ADDRESS_MODES["short"]))
 
         self._piper_models = _discover_piper_models(cfg.PIPER_MODEL_PATH)
         provider = str(cfg.TTS_PROVIDER).lower()
@@ -494,6 +500,11 @@ class SettingsWindow:
         hotkey_read = self._hotkey_read_var.get().strip() or "ctrl+alt+s"
         hotkey_shot = self._hotkey_shot_var.get().strip() or "ctrl+alt+o"
         hotkey_text_input = self._hotkey_text_input_var.get().strip() or "ctrl+alt+v"
+        cost_url = self._cost_url_var.get().strip()
+        address_mode = next((mode for mode, label in ADDRESS_MODES.items()
+                             if label == self._address_mode_var.get()), "short")
+
+        cfg = config_loader.load()
         content = (
             f'# TTS-motor: "piper" (lokal) eller "azure" (premium)\n'
             f'TTS_PROVIDER = {provider!r}\n'
@@ -511,6 +522,7 @@ class SettingsWindow:
             f'\n'
             f'# Language: "sv" for Swedish, "en" for English\n'
             f'LANGUAGE = {lang!r}\n'
+            f'ADDRESS_READING_MODE = {address_mode!r}\n'
             f'\n'
             f'# Milliseconds to wait after Ctrl+C before reading clipboard\n'
             f'CLIPBOARD_DELAY_MS = {cfg.CLIPBOARD_DELAY_MS}\n'

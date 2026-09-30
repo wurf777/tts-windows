@@ -1,3 +1,4 @@
+import xml.etree.ElementTree as ET
 """TTS providers for Azure Speech and local Piper.
 
 ``speak`` runs in a dedicated daemon thread.  Both providers write PCM audio
@@ -62,7 +63,7 @@ class TTSEngine:
     # Public API
     # ------------------------------------------------------------------
 
-    def speak(self, display_text: str, ssml_text: str, tags: Optional[list] = None) -> None:
+    def speak(self, display_text: str, ssml_text: str, tags: Optional[list] = None, speech_map=None) -> None:
         """Synthesize text with the configured provider and emit queue events."""
         self._stop_requested.clear()
         cfg = config_loader.load()
@@ -78,9 +79,9 @@ class TTSEngine:
 
         try:
             if str(cfg.TTS_PROVIDER).lower() == "azure":
-                self._speak_azure(cfg, display_text, ssml_text)
+                self._speak_azure(cfg, display_text, ssml_text, speech_map)
             else:
-                self._speak_piper(cfg, display_text)
+                self._speak_piper(cfg, "".join(ET.fromstring(ssml_text).itertext()), speech_map)
         except Exception as exc:
             print(f"[TTS] Exception during synthesis: {exc}")
             provider_name = "Azure" if str(cfg.TTS_PROVIDER).lower() == "azure" else "Piper"
@@ -124,7 +125,7 @@ class TTSEngine:
     # Piper provider
     # ------------------------------------------------------------------
 
-    def _speak_piper(self, cfg, display_text: str) -> None:
+    def _speak_piper(self, cfg, display_text: str, speech_map=None) -> None:
         try:
             from piper import PiperVoice
         except ImportError as exc:
@@ -181,7 +182,7 @@ class TTSEngine:
         if not audio_chunks or not sample_rate:
             raise RuntimeError("Piper gav inget ljud för texten.")
 
-        self._emit_estimated_word_events(voice, display_text, timing_segments)
+        self._emit_estimated_word_events(voice, display_text, timing_segments, speech_map)
 
         player = PcmAudioPlayer(sample_rate, channels, sample_width * 8)
         with self._lock:
@@ -197,7 +198,7 @@ class TTSEngine:
             if self._audio_player is player:
                 self._audio_player = None
 
-    def _emit_estimated_word_events(self, voice, display_text: str, timing_segments) -> None:
+    def _emit_estimated_word_events(self, voice, display_text: str, timing_segments, speech_map=None) -> None:
         """Emit sentence-anchored, pronunciation-weighted Piper timings.
 
         Each segment uses its exact audio duration while word lengths are
@@ -239,12 +240,15 @@ class TTSEngine:
                 offset_ms = segment_start_ms + duration_ms * (
                     elapsed_weight / max(total_weight, 1.0)
                 )
+                mapped = speech_map.find_word(match.group(0)) if speech_map is not None else (match.start(), len(match.group(0)))
+                if mapped is None:
+                    continue
                 self._word_queue.put(
                     {
                         "type": "word",
                         "token": self.message_token,
-                        "offset": match.start(),
-                        "length": len(match.group(0)),
+                        "offset": mapped[0],
+                        "length": mapped[1],
                         "audio_offset_ms": offset_ms,
                     }
                 )
@@ -254,7 +258,7 @@ class TTSEngine:
     # Azure provider
     # ------------------------------------------------------------------
 
-    def _speak_azure(self, cfg, display_text: str, ssml_text: str) -> None:
+    def _speak_azure(self, cfg, display_text: str, ssml_text: str, speech_map=None) -> None:
         if not cfg.AZURE_SPEECH_KEY or cfg.AZURE_SPEECH_KEY == "your-key-here":
             self._emit_error(
                 "Azure API-nyckel saknas",
@@ -292,7 +296,10 @@ class TTSEngine:
             nonlocal last_search_pos
             if self._stop_requested.is_set() or not evt.text:
                 return
-            found_idx = display_text.lower().find(evt.text.lower(), last_search_pos)
+            mapped = speech_map.find_word(evt.text) if speech_map is not None else None
+            if speech_map is not None and mapped is None:
+                return
+            found_idx = mapped[0] if mapped else display_text.lower().find(evt.text.lower(), last_search_pos)
             if found_idx == -1:
                 return
             last_search_pos = found_idx + len(evt.text)
@@ -301,7 +308,7 @@ class TTSEngine:
                     "type": "word",
                     "token": self.message_token,
                     "offset": found_idx,
-                    "length": len(evt.text),
+                    "length": mapped[1] if mapped else len(evt.text),
                     "audio_offset_ms": evt.audio_offset / 10000,
                 }
             )
