@@ -55,7 +55,9 @@ class _QueuedWaveBuffer:
 
 
 class PcmAudioPlayer:
-    def __init__(self, sample_rate: int, channels: int, bits_per_sample: int):
+    def __init__(
+        self, sample_rate: int, channels: int, bits_per_sample: int, *, queue_capacity: int = 12
+    ):
         self._sample_rate = sample_rate
         self._channels = channels
         self._bits_per_sample = bits_per_sample
@@ -64,7 +66,7 @@ class PcmAudioPlayer:
         self._target_buffer_bytes = self._aligned_bytes_for_ms(120)
         self._prebuffer_bytes = self._aligned_bytes_for_ms(240)
         self._max_queued_buffers = 6
-        self._queue: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=12)
+        self._queue: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=queue_capacity)
         self._pending_input = bytearray()
         self._input_lock = threading.Lock()
         self._stop_requested = threading.Event()
@@ -133,7 +135,7 @@ class PcmAudioPlayer:
             return min(max(elapsed_ms, completed_ms), submitted_ms)
 
     def _put(self, item: Optional[bytes]) -> None:
-        while not self._stop_requested.is_set():
+        while not self._stop_requested.is_set() and not self._closed.is_set():
             try:
                 self._queue.put(item, timeout=0.1)
                 return

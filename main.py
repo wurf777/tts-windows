@@ -27,6 +27,7 @@ import markdown_utils
 from address_utils import transform_plain
 from tts_engine import TTSEngine
 from playback_window import PlaybackWindow
+from playback_navigation import paragraph_target, sentence_target, word_target, slice_speech
 from screenshot import ScreenshotOverlay, configure_dpi_awareness
 from settings_window import SettingsWindow
 from text_input_window import TextInputWindow
@@ -39,6 +40,11 @@ playback_window: PlaybackWindow = None
 playback_start_time: float = 0.0
 playback_token = None
 pending_word_events = []
+playback_text = ""
+playback_ssml = ""
+playback_speech_map = None
+playback_tags = None
+playback_position = 0
 settings_window_ref: SettingsWindow = None
 text_input_window_ref: TextInputWindow = None
 abbreviations_window_ref = None
@@ -52,6 +58,7 @@ def _preprocess(text: str) -> str:
 def _on_read_text(text: str) -> bool:
     """Internal helper to start TTS on a string with markdown support."""
     global tts_engine, playback_window
+    global playback_text, playback_ssml, playback_speech_map, playback_tags, playback_position
     if not text or tts_engine is not None or playback_window is not None:
         return False
 
@@ -63,13 +70,46 @@ def _on_read_text(text: str) -> bool:
         text, cfg.AZURE_VOICE_NAME, cfg.ADDRESS_READING_MODE, include_mapping=True
     )
     
+    playback_text, playback_ssml = display_text, ssml_text
+    playback_speech_map, playback_tags = speech_map, tags
+    playback_position = 0
+    _start_playback(0)
+    return True
+
+
+def _start_playback(offset):
+    global tts_engine, playback_token, playback_position
+    ssml_text, speech_map = slice_speech(playback_ssml, playback_speech_map, offset)
+    if not speech_map.text.strip():
+        return
+    if tts_engine is not None:
+        tts_engine.stop()
+    pending_word_events.clear()
+    playback_position = offset
     tts_engine = TTSEngine(word_queue)
+    playback_token = tts_engine.message_token
+    if playback_window is not None:
+        _highlight_word(offset, 0)
     threading.Thread(
         target=tts_engine.speak, 
-        args=(display_text, ssml_text, tags, speech_map),
+        args=(playback_text, ssml_text, playback_tags, speech_map),
         daemon=True
     ).start()
-    return True
+
+
+def on_seek(position):
+    if tts_engine is None or playback_window is None:
+        return
+    offset = word_target(playback_text, position)
+    if offset is not None:
+        _start_playback(offset)
+
+
+def on_skip(direction, unit="paragraph"):
+    if tts_engine is None or playback_window is None:
+        return
+    target = sentence_target if unit == "sentence" else paragraph_target
+    _start_playback(target(playback_text, playback_position, direction))
 
 
 def get_selected_text() -> str:
@@ -195,7 +235,8 @@ def on_cancel():
 
 
 def _highlight_word(offset: int, length: int):
-    global playback_window
+    global playback_window, playback_position
+    playback_position = offset
     if playback_window is None:
         return
     try:
@@ -243,7 +284,9 @@ def poll_word_queue():
                     root, 
                     msg["text"], 
                     on_cancel, 
-                    tags=msg.get("tags")
+                    tags=msg.get("tags"),
+                    on_seek=on_seek,
+                    on_skip=on_skip,
                 )
 
         elif msg_type == "word":

@@ -11,6 +11,7 @@ En Windows-app som läser upp text lokalt med Piper som standard, eller med Azur
 - **Screenshot OCR** — rita en ruta på skärmen, texten känns igen och läses upp
 - **Textinmatningsfönster** — öppna med snabbtangent, klistra in eller skriv text manuellt och läs upp
 - **Uppspelningsfönster** — visar texten och highlightar aktuellt ord i realtid
+- **Hoppa i uppläsningen** — knapparna Föregående/Nästa stycke gör större hopp. För kortare hopp mellan meningar använder du Alt+vänsterpil och Alt+högerpil när uppspelningsfönstret har fokus. Klicka på ett ord för att fortsätta precis därifrån. Tomrader skiljer stycken; utan tomrader används radbrytningar. Hela texten och dess formatering finns kvar. Ett hopp förbereder ljudet från den nya positionen, vilket kan ge en väntan (och ny syntes hos Azure om den motorn används).
 - **Markdown-stöd** — fetstil, kursiv, listor och citat renderas i uppspelningsfönstret
 - **Förkortningsexpansion** — anpassningsbara förkortningar expanderas automatiskt vid uppläsning
 - **Korta adresser** — webbadresser läses som ”länk finns” och e-postadresser som ”e-postadress finns”. Adressen står kvar och markeras i texten. I Inställningar kan du även välja att hoppa över adresser eller läsa dem i sin helhet.

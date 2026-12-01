@@ -8,10 +8,12 @@ from tkinter import font as tkfont, ttk
 
 
 class PlaybackWindow:
-    def __init__(self, root: tk.Tk, text: str, on_cancel, tags=None):
+    def __init__(self, root: tk.Tk, text: str, on_cancel, tags=None,
+                 on_seek=None, on_skip=None):
         self._root = root
         self._on_cancel = on_cancel
         self._closed = False
+        self._on_seek = on_seek
 
         self.win = tk.Toplevel(root)
         self.win.title("Läser…")
@@ -40,6 +42,9 @@ class PlaybackWindow:
             bg="#fdfdfd"
         )
         self._text_widget.pack(fill=tk.BOTH, expand=True, padx=10, pady=(10, 4))
+        if on_seek is not None:
+            self._text_widget.configure(cursor="hand2")
+            self._text_widget.bind("<Button-1>", self._seek_clicked)
 
         # Tags configuration
         self._text_widget.tag_configure("highlight", background="#FFD700", foreground="#1a1a1a")
@@ -50,6 +55,17 @@ class PlaybackWindow:
         # Button bar
         btn_frame = tk.Frame(self.win, pady=4)
         btn_frame.pack(fill=tk.X, padx=10, pady=(0, 8))
+
+        if on_skip is not None:
+            ttk.Button(btn_frame, text="← Föregående stycke",
+                       command=lambda: on_skip(-1)).pack(side=tk.LEFT, padx=(0, 6))
+            ttk.Button(btn_frame, text="Nästa stycke →",
+                       command=lambda: on_skip(1)).pack(side=tk.LEFT)
+            self.win.bind("<Alt-Left>", lambda _: on_skip(-1, "sentence"))
+            self.win.bind("<Alt-Right>", lambda _: on_skip(1, "sentence"))
+        if on_seek is not None:
+            tk.Label(self.win, text="Klicka på ett ord för att läsa därifrån.  Alt+← / Alt+→: byt mening",
+                     anchor="w").pack(fill=tk.X, padx=12, pady=(0, 6))
 
         cancel_btn = ttk.Button(
             btn_frame,
@@ -121,3 +137,10 @@ class PlaybackWindow:
 
     def _cancel(self) -> None:
         self._on_cancel()
+
+    def _seek_clicked(self, event):
+        index = self._text_widget.index(f"@{event.x},{event.y}")
+        count = self._text_widget.count("1.0", index, "chars")
+        if self._on_seek is not None:
+            self._on_seek(count[0] if count else 0)
+        return "break"

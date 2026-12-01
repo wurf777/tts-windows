@@ -11,6 +11,7 @@ import queue
 import re
 import sys
 import threading
+import uuid
 from typing import Optional
 
 import azure.cognitiveservices.speech as speechsdk
@@ -57,7 +58,7 @@ class TTSEngine:
         self._audio_player: Optional[PcmAudioPlayer] = None
         self._lock = threading.Lock()
         self._stop_requested = threading.Event()
-        self.message_token = id(self)
+        self.message_token = uuid.uuid4().hex
 
     # ------------------------------------------------------------------
     # Public API
@@ -65,7 +66,8 @@ class TTSEngine:
 
     def speak(self, display_text: str, ssml_text: str, tags: Optional[list] = None, speech_map=None) -> None:
         """Synthesize text with the configured provider and emit queue events."""
-        self._stop_requested.clear()
+        if self._stop_requested.is_set():
+            return
         cfg = config_loader.load()
 
         self._word_queue.put(
@@ -143,6 +145,8 @@ class TTSEngine:
 
         print(f"[TTS] Loading Piper model: {model_path}")
         voice = PiperVoice.load(model_path)
+        if self._stop_requested.is_set():
+            return
         audio_chunks = []
         timing_segments = []
         sample_rate = None
@@ -153,6 +157,8 @@ class TTSEngine:
         # The installed voices do not expose word alignments, but the exact
         # duration of each segment gives the estimator a fresh sentence anchor.
         for segment_text, words, segment_end in _split_piper_segments(display_text):
+            if self._stop_requested.is_set():
+                return
             segment_bytes = []
             segment_duration_ms = 0.0
             for chunk in voice.synthesize(segment_text):
@@ -186,6 +192,8 @@ class TTSEngine:
 
         player = PcmAudioPlayer(sample_rate, channels, sample_width * 8)
         with self._lock:
+            if self._stop_requested.is_set():
+                return
             self._audio_player = player
         player.start()
         for audio_data in audio_chunks:
@@ -275,7 +283,11 @@ class TTSEngine:
             speechsdk.SpeechSynthesisOutputFormat.Raw24Khz16BitMonoPcm
         )
 
-        audio_player = PcmAudioPlayer(TTS_SAMPLE_RATE, TTS_CHANNELS, TTS_BITS_PER_SAMPLE)
+        # The SDK must be able to finish delivering audio ahead of playback.
+        # A full bounded queue blocks its push callback at the speaker's pace.
+        audio_player = PcmAudioPlayer(
+            TTS_SAMPLE_RATE, TTS_CHANNELS, TTS_BITS_PER_SAMPLE, queue_capacity=0
+        )
         audio_player.start()
         audio_stream = speechsdk.audio.PushAudioOutputStream(
             _AzureAudioOutputCallback(audio_player, self._stop_requested)
@@ -287,6 +299,10 @@ class TTSEngine:
         )
 
         with self._lock:
+            if self._stop_requested.is_set():
+                audio_player.stop()
+                audio_player.close()
+                return
             self._synthesizer = synth
             self._audio_player = audio_player
 
@@ -470,6 +486,11 @@ def _resolve_piper_model_path(model_path: str) -> str:
 
 
 def _friendly_error(error_details: str) -> str:
+    if "timeout waiting for all remaining audio data" in error_details.lower():
+        return (
+            "Azure hann inte leverera hela uppläsningen. "
+            "Försök igen eller läs upp texten i kortare delar."
+        )
     if "401" in error_details or "Authentication error" in error_details:
         return (
             "Azure nekade API-nyckeln eller regionen. Kontrollera att nyckeln "
